@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sky Hopper</title>
+<style>
+  /* Page layout: center the game on a dark background */
+  html, body { margin: 0; height: 100%; background: #0b1020; }
+  body { display: flex; align-items: center; justify-content: center; font-family: "Courier New", monospace; }
+  canvas { display: block; max-width: 100vw; max-height: 100vh; border: 2px solid #39ff88;
+           box-shadow: 0 0 24px #39ff8866; image-rendering: pixelated; touch-action: none; }
+</style>
+</head>
+<body>
+<canvas id="game" width="480" height="640"></canvas>
+<script>
+// =====================================================================
+// SKY HOPPER - a one-button flyer.
+// Press SPACE, click, or tap to boost. Fly the robot through the gaps
+// in the laser gates. Each gate you pass = +1 point. Touch a laser,
+// the floor, or the ceiling and it's game over.
+// =====================================================================
+
+const canvas = document.getElementById("game");
+const ctx = canvas.getContext("2d");
+const W = canvas.width, H = canvas.height;
+
+// ---------- Game settings (try changing these!) ----------
+const GRAVITY = 0.45;        // how hard the robot falls
+const BOOST = -7.5;          // how strong one boost is (negative = up)
+const GATE_SPEED = 2.6;      // how fast the gates move left
+const GATE_GAP = 170;        // height of the opening in each gate
+const GATE_SPACING = 230;    // distance between gates
+const GATE_WIDTH = 56;
+
+// ---------- Colors ----------
+const NEON_GREEN = "#39ff88", NEON_PINK = "#ff3ec8", CYAN = "#3ef4ff", NAVY = "#0b1020";
+
+// ---------- Game state ----------
+let state = "ready";         // "ready", "playing", or "over"
+let robot, gates, score, best = 0, frame = 0;
+
+function resetGame() {
+  robot = { x: 110, y: H / 2, vy: 0, size: 28 };
+  gates = [];
+  score = 0;
+  frame = 0;
+  // Start with a few gates off the right edge of the screen
+  for (let i = 0; i < 3; i++) addGate(W + 20 + i * GATE_SPACING);
+}
+
+// A gate is a pair of laser walls with a gap between them.
+function addGate(x) {
+  const margin = 70;                                   // keep gaps away from floor/ceiling
+  const gapTop = margin + Math.random() * (H - 2 * margin);
+  gates.push({ x: x, gapTop: gapTop, passed: false });
+}
+
+// ---------- Input: one button does everything ----------
+function press() {
+  if (state === "ready") { state = "playing"; boost(); }
+  else if (state === "playing") boost();
+  else if (state === "gameover" && frame > 30) { resetGame(); state = "ready"; }
+}
+function boost() { robot.vy = BOOST; beep(620, 0.06); }
+
+document.addEventListener("keydown", e => {
+  if (e.code === "Space" || e.code === "ArrowUp") { e.preventDefault(); press(); }
+});
+canvas.addEventListener("pointerdown", e => { e.preventDefault(); press(); });
+
+// ---------- Sound: tiny beeps made in code (no sound files) ----------
+let audio;
+function beep(freq, len) {
+  try {
+    audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+    const osc = audio.createOscillator(), gain = audio.createGain();
+    osc.type = "square"; osc.frequency.value = freq;
+    gain.gain.setValueAtTime(0.08, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audio.currentTime + len);
+    osc.connect(gain).connect(audio.destination);
+    osc.start(); osc.stop(audio.currentTime + len);
+  } catch (err) { /* sound is optional */ }
+}
+
+// ---------- Update: move things and check rules ----------
+function update() {
+  frame++;
+  if (state !== "playing") return;
+
+  // Robot physics
+  robot.vy += GRAVITY;
+  robot.y += robot.vy;
+
+  // Move gates; add a new one when the last one has moved far enough
+  for (const g of gates) g.x -= GATE_SPEED;
+  if (gates[0].x + GATE_WIDTH < 0) gates.shift();
+  const last = gates[gates.length - 1];
+  if (last.x < W - GATE_SPACING) addGate(last.x + GATE_SPACING);
+
+  // Scoring: +1 when the robot gets past a gate
+  for (const g of gates) {
+    if (!g.passed && g.x + GATE_WIDTH < robot.x - robot.size / 2) {
+      score++;
+      beep(980, 0.08);
+    }
+  }
+
+  // Crashes: ceiling, floor, or a laser wall
+  const r = robot.size / 2 - 3;                         // a slightly forgiving hitbox
+  if (robot.y - r < 0 || robot.y + r > H - 24) return gameOver();
+  for (const g of gates) {
+    const overlapsX = robot.x + r > g.x && robot.x - r < g.x + GATE_WIDTH;
+    const inGap = robot.y - r > g.gapTop && robot.y + r < g.gapTop + GATE_GAP;
+    if (overlapsX && !inGap) return gameOver();
+  }
+}
+
+function gameOver() {
+  state = "over";
+  frame = 0;
+  best = Math.max(best, score);
+  beep(160, 0.4);
+}
+
+// ---------- Draw ----------
+function drawBackground() {
+  ctx.fillStyle = NAVY;
+  ctx.fillRect(0, 0, W, H);
+  // Scrolling neon grid
+  ctx.strokeStyle = "#1c2a55";
+  ctx.lineWidth = 1;
+  const offset = state === "playing" ? (frame * GATE_SPEED * 0.5) % 40 : 0;
+  for (let x = -offset; x < W; x += 40) { ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke(); }
+  for (let y = 0; y < H; y += 40) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(W, y); ctx.stroke(); }
+  // Floor
+  ctx.fillStyle = "#14204a";
+  ctx.fillRect(0, H - 24, W, 24);
+  ctx.fillStyle = NEON_GREEN;
+  ctx.fillRect(0, H - 24, W, 2);
+}
+
+function drawGates() {
+  for (const g of gates) {
+    ctx.shadowColor = NEON_PINK;
+    ctx.shadowBlur = 14;
+    ctx.fillStyle = NEON_PINK;
+    ctx.fillRect(g.x, 0, GATE_WIDTH, g.gapTop);                                  // top wall
+    ctx.fillRect(g.x, g.gapTop + GATE_GAP, GATE_WIDTH, H - 24 - g.gapTop - GATE_GAP); // bottom wall
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = "#ffd6f3";                                                   // bright laser edges
+    ctx.fillRect(g.x - 4, g.gapTop - 6, GATE_WIDTH + 8, 6);
+    ctx.fillRect(g.x - 4, g.gapTop + GATE_GAP, GATE_WIDTH + 8, 6);
+  }
+}
+
+// The robot is drawn with simple shapes, so there are no image files.
+function drawRobot() {
+  const { x, y, size } = robot;
+  const tilt = Math.max(-0.5, Math.min(0.6, robot.vy * 0.06));
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(tilt);
+  // Jet flame (only while going up)
+  if (state === "playing" && robot.vy < 0) {
+    ctx.fillStyle = frame % 4 < 2 ? "#ffb13e" : "#ff6a3e";
+    ctx.fillRect(-size / 2 - 12, -4, 12, 8);
+  }
+  // Body
+  ctx.fillStyle = "#7fd88f";
+  ctx.fillRect(-size / 2, -size / 2, size, size);
+  ctx.strokeStyle = NEON_GREEN;
+  ctx.lineWidth = 2;
+  ctx.strokeRect(-size / 2, -size / 2, size, size);
+  // Eye
+  ctx.fillStyle = CYAN;
+  ctx.shadowColor = CYAN;
+  ctx.shadowBlur = 10;
+  ctx.beginPath();
+  ctx.arc(5, -3, 6, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  // Antenna
+  ctx.fillStyle = NEON_GREEN;
+  ctx.fillRect(-2, -size / 2 - 8, 3, 8);
+  ctx.fillRect(-4, -size / 2 - 11, 7, 4);
+  ctx.restore();
+}
+
+function drawText(text, y, size, color) {
+  ctx.font = `bold ${size}px "Courier New", monospace`;
+  ctx.textAlign = "center";
+  ctx.fillStyle = color;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 8;
+  ctx.fillText(text, W / 2, y);
+  ctx.shadowBlur = 0;
+}
+
+function drawHUD() {
+  if (state === "playing") drawText(String(score), 70, 48, "#ffffff");
+  if (state === "ready") {
+    drawText("SKY HOPPER", H / 2 - 90, 44, NEON_GREEN);
+    drawText("SPACE / CLICK / TAP", H / 2 + 80, 20, CYAN);
+    drawText("to boost", H / 2 + 108, 20, CYAN);
+  }
+  if (state === "over") {
+    ctx.fillStyle = "rgba(11, 16, 32, 0.85)";            // dark panel so text is readable
+    ctx.fillRect(40, H / 2 - 120, W - 80, 240);
+    ctx.strokeStyle = NEON_PINK;
+    ctx.strokeRect(40, H / 2 - 120, W - 80, 240);
+    drawText("GAME OVER", H / 2 - 60, 44, NEON_PINK);
+    drawText("Score: " + score, H / 2, 26, "#ffffff");
+    drawText("Best: " + best, H / 2 + 34, 22, CYAN);
+    if (frame > 30) drawText("Press to play again", H / 2 + 90, 18, NEON_GREEN);
+  }
+}
+
+function draw() {
+  drawBackground();
+  drawGates();
+  drawRobot();
+  drawHUD();
+}
+
+// ---------- Main loop ----------
+function loop() {
+  update();
+  draw();
+  requestAnimationFrame(loop);
+}
+
+resetGame();
+loop();
+</script>
+</body>
+</html>
